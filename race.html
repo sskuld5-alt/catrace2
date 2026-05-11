@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>발표자 선정 레이스</title>
+<style>
+    body { margin: 0; overflow: hidden; font-family: 'Malgun Gothic', sans-serif; background-color: #f0f8ff; user-select: none; }
+    .screen { display: none; width: 100vw; height: 100vh; position: absolute; top: 0; left: 0; }
+    .active { display: flex; }
+    
+    /* 1. 시작 화면 */
+    #setup-screen { flex-direction: column; align-items: center; justify-content: center; }
+    #setup-screen h1 { font-size: 5rem; margin-bottom: 2rem; color: #2c3e50; font-weight: 900; }
+    #setup-screen p { font-size: 3rem; margin-bottom: 1.5rem; color: #34495e; }
+    .input-group { display: flex; gap: 15px; align-items: center; }
+    input[type="number"] { font-size: 2.5rem; width: 150px; text-align: center; padding: 10px; border: 3px solid #bdc3c7; border-radius: 10px; }
+    .btn-confirm { font-size: 2.5rem; padding: 10px 30px; cursor: pointer; border-radius: 10px; border: none; background-color: #3498db; color: white; font-weight: bold; transition: 0.2s; }
+    .btn-confirm:hover { background-color: #2980b9; }
+
+    /* 2. 레이스 화면 */
+    #race-screen { flex-direction: row; }
+    
+    /* 좌측 하단 컨트롤 패널 */
+    #controls { width: 180px; display: flex; flex-direction: column; justify-content: flex-end; padding: 20px; gap: 15px; background-color: #ecf0f1; border-right: 3px solid #bdc3c7; z-index: 10; box-shadow: 2px 0 10px rgba(0,0,0,0.1); }
+    .ctrl-btn { font-size: 1.8rem; padding: 15px 5px; cursor: pointer; border-radius: 8px; border: 2px solid #7f8c8d; background-color: white; font-weight: bold; transition: 0.2s; }
+    .ctrl-btn:hover { background-color: #dcdde1; }
+    .ctrl-btn:active { transform: scale(0.95); }
+    
+    /* 트랙 영역 */
+    #track-area { flex-grow: 1; position: relative; background-color: #eafaf1; overflow: hidden; }
+    .line { position: absolute; width: 100%; height: 15px; left: 0; box-shadow: 0 2px 5px rgba(0,0,0,0.2); }
+    #start-line { top: 80px; background-color: #e74c3c; border-bottom: 5px dashed white; }
+    #start-line::before { content: 'START'; position: absolute; top: -30px; left: 20px; font-size: 1.5rem; font-weight: bold; color: #c0392b; }
+    #finish-line { bottom: 80px; background-color: #2980b9; border-top: 5px dashed white; }
+    #finish-line::before { content: 'FINISH'; position: absolute; bottom: -35px; left: 20px; font-size: 1.5rem; font-weight: bold; color: #16a085; }
+    
+    /* 고양이 에셋 (기본 이모지 활용) */
+    .cat-wrapper { position: absolute; top: 0; display: flex; flex-direction: column; align-items: center; transform: translateY(-50%); }
+    .cat-label { font-size: 1.5rem; font-weight: bold; margin-bottom: 5px; background: rgba(255,255,255,0.8); padding: 2px 8px; border-radius: 5px; border: 1px solid #ccc; }
+    .cat-icon { font-size: 4rem; filter: drop-shadow(2px 4px 6px rgba(0,0,0,0.3)); }
+    
+    /* 빵빠레 팝업 메시지 */
+    #winner-popup { display: none; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); background: rgba(0, 0, 0, 0.85); color: #f1c40f; font-size: 6rem; font-weight: 900; padding: 40px 60px; border-radius: 20px; z-index: 100; text-align: center; border: 5px solid #f1c40f; box-shadow: 0 0 30px rgba(241, 196, 15, 0.8); white-space: nowrap; }
+</style>
+</head>
+<body>
+
+    <!-- 1. 시작 화면 -->
+    <div id="setup-screen" class="screen active">
+        <h1>발표자 선정 경주(레이스)</h1>
+        <p>총 모둠의 개수를 선택하세요.</p>
+        <div class="input-group">
+            <input type="number" id="group-count" min="1" max="20" placeholder="숫자 입력">
+            <button class="btn-confirm" onclick="setupRace()">확인</button>
+        </div>
+    </div>
+
+    <!-- 2. 레이스 화면 -->
+    <div id="race-screen" class="screen">
+        <div id="controls">
+            <button id="btn-start" class="ctrl-btn" onclick="startRace()">출발</button>
+            <button id="btn-stop" class="ctrl-btn" onclick="togglePause()">중지</button>
+            <button id="btn-reset" class="ctrl-btn" onclick="resetRace()">초기화</button>
+            <button id="btn-home" class="ctrl-btn" onclick="goHome()">처음으로</button>
+        </div>
+        <div id="track-area">
+            <div id="start-line" class="line"></div>
+            <div id="finish-line" class="line"></div>
+            <div id="cats-container"></div>
+            <div id="winner-popup">O조 발표당첨</div>
+        </div>
+    </div>
+
+<script>
+    let numGroups = 0;
+    let cats = [];
+    let isRacing = false;
+    let isPaused = false;
+    let animationFrame;
+    let lastTime = 0;
+    
+    const trackArea = document.getElementById('track-area');
+    const startLine = document.getElementById('start-line');
+    const finishLine = document.getElementById('finish-line');
+    const catsContainer = document.getElementById('cats-container');
+    const btnStop = document.getElementById('btn-stop');
+    const winnerPopup = document.getElementById('winner-popup');
+    
+    // 오디오 컨텍스트 (빵빠레 및 배경음악용)
+    let audioCtx = null;
+    let bgmInterval = null;
+
+    // 브라우저의 화면 어디든 클릭하면 오디오 정책을 강제로 해제하는 코드
+    document.body.addEventListener('click', function() {
+        if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume();
+        }
+    });
+
+    // 오디오 시스템 초기화 함수
+    function initAudio() {
+        if (!audioCtx) {
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === 'suspended') {
+            audioCtx.resume();
+        }
+    }
+
+    function setupRace() {
+        const inputVal = document.getElementById('group-count').value;
+        if (!inputVal || parseInt(inputVal) <= 0) {
+            alert("총 모둠의 갯수를 입력해주세요");
+            return;
+        }
+        
+        numGroups = parseInt(inputVal);
+        document.getElementById('setup-screen').classList.remove('active');
+        document.getElementById('race-screen').classList.add('active');
+        initAudio(); // 화면 전환 시 오디오 준비
+        createCats();
+    }
+
+    function createCats() {
+        catsContainer.innerHTML = '';
+        cats = [];
+        
+        const startY = startLine.offsetTop + startLine.offsetHeight / 2;
+        const trackWidth = trackArea.clientWidth;
+        
+        const spacing = trackWidth / (numGroups + 1);
+
+        for (let i = 1; i <= numGroups; i++) {
+            const catEl = document.createElement('div');
+            catEl.className = 'cat-wrapper';
+            catEl.style.left = `${spacing * i - 30}px`;
+            catEl.style.top = `${startY}px`;
+            
+            catEl.innerHTML = `
+                <div class="cat-label">${i}조</div>
+                <div class="cat-icon">🐱</div>
+            `;
+            
+            catsContainer.appendChild(catEl);
+            
+            cats.push({
+                element: catEl,
+                icon: catEl.querySelector('.cat-icon'),
+                id: i,
+                y: startY,
+                speed: 0, 
+                finished: false
+            });
+        }
+        resetRaceState();
+    }
+
+    function startRace() {
+        if (winnerPopup.style.display === "block") {
+            if (confirm("게임을 다시 시작할까요?")) {
+                resetRace(); 
+            } else {
+                return; 
+            }
+        }
+
+        if (isRacing && !isPaused) return; 
+        
+        initAudio(); // 출발할 때 오디오 확실히 깨우기
+        
+        const startY = startLine.offsetTop + startLine.offsetHeight / 2;
+        const finishY = finishLine.offsetTop;
+        const totalDistance = finishY - startY;
+
+        if (!isPaused && cats[0].y === startY) {
+            cats.forEach(cat => {
+                // 주인님의 명에 따라 최소 10초, 최대 15초(10 + 5)로 도착 시간을 단축 수정했습니다.
+                const targetTime = 10 + Math.random() * 5; 
+                cat.speed = totalDistance / targetTime;
+            });
+        }
+
+        isRacing = true;
+        isPaused = false;
+        btnStop.innerText = "중지";
+        winnerPopup.style.display = "none";
+        
+        startBGM(); // 배경음악 시작
+        
+        lastTime = performance.now();
+        animationFrame = requestAnimationFrame(updateRace);
+    }
+
+    function togglePause() {
+        if (!isRacing) return;
+        
+        if (isPaused) {
+            isPaused = false;
+            btnStop.innerText = "중지";
+            startBGM(); 
+            lastTime = performance.now();
+            animationFrame = requestAnimationFrame(updateRace);
+        } else {
+            isPaused = true;
+            btnStop.innerText = "다시시작";
+            stopBGM(); 
+            cancelAnimationFrame(animationFrame);
+        }
+    }
+
+    function updateRace(currentTime) {
+        if (!isRacing || isPaused) return;
+        
+        const deltaTime = (currentTime - lastTime) / 1000; 
+        lastTime = currentTime;
+        
+        const finishY = finishLine.offsetTop;
+        let someoneFinished = false;
+        let winnerId = -1;
+
+        for (let cat of cats) {
+            if (cat.finished) continue;
+            
+            cat.y += cat.speed * deltaTime;
+            
+            if (cat.y >= finishY) {
+                cat.y = finishY;
+                cat.finished = true;
+                someoneFinished = true;
+                winnerId = cat.id;
+            }
+            
+            cat.element.style.top = `${cat.y}px`;
+        }
+
+        if (someoneFinished) {
+            endRace(winnerId);
+        } else {
+            animationFrame = requestAnimationFrame(updateRace);
+        }
+    }
+
+    function endRace(winnerId) {
+        isRacing = false;
+        cancelAnimationFrame(animationFrame);
+        btnStop.innerText = "중지";
+        stopBGM(); 
+        
+        winnerPopup.innerText = `${winnerId}조 발표당첨`;
+        winnerPopup.style.display = "block";
+        
+        cats.forEach(cat => {
+            if (cat.id !== winnerId) {
+                cat.icon.innerText = "😿";
+            }
+        });
+
+        playFanfare(); 
+    }
+
+    function resetRace() {
+        cancelAnimationFrame(animationFrame);
+        stopBGM();
+        const startY = startLine.offsetTop + startLine.offsetHeight / 2;
+        
+        cats.forEach(cat => {
+            cat.y = startY;
+            cat.element.style.top = `${cat.y}px`;
+            cat.icon.innerText = "🐱"; 
+            cat.finished = false;
+        });
+        
+        resetRaceState();
+    }
+
+    function resetRaceState() {
+        isRacing = false;
+        isPaused = false;
+        btnStop.innerText = "중지";
+        winnerPopup.style.display = "none";
+    }
+
+    function goHome() {
+        cancelAnimationFrame(animationFrame);
+        stopBGM();
+        resetRaceState();
+        document.getElementById('race-screen').classList.remove('active');
+        document.getElementById('setup-screen').classList.add('active');
+    }
+
+    /* ================= 오디오 처리 영역 ================= */
+    
+    let bgmStep = 0;
+    const bgmNotes = [392.00, 523.25, 659.25, 783.99, 659.25, 523.25]; 
+    
+    function playBGMNote() {
+        if (!audioCtx || !isRacing || isPaused) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        
+        osc.type = 'square'; 
+        osc.frequency.value = bgmNotes[bgmStep % bgmNotes.length];
+        
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        
+        osc.start();
+        gain.gain.setValueAtTime(0.15, audioCtx.currentTime); 
+        gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.15);
+        osc.stop(audioCtx.currentTime + 0.15);
+        
+        bgmStep++;
+    }
+
+    function startBGM() {
+        if (bgmInterval) clearInterval(bgmInterval);
+        bgmInterval = setInterval(playBGMNote, 150); 
+    }
+
+    function stopBGM() {
+        if (bgmInterval) clearInterval(bgmInterval);
+    }
+
+    function playFanfare() {
+        if (!audioCtx) return;
+        const now = audioCtx.currentTime;
+        
+        const notes = [
+            [523.25, 0, 0.2], [659.25, 0.2, 0.2], [783.99, 0.4, 0.2], [1046.50, 0.6, 0.6],
+            [783.99, 1.3, 0.2], [1046.50, 1.5, 0.8], [523.25, 2.5, 0.2], [659.25, 2.7, 0.2],
+            [783.99, 2.9, 0.2], [1046.50, 3.1, 1.5]
+        ];
+
+        notes.forEach(note => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'square'; 
+            osc.frequency.value = note[0];
+            
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.start(now + note[1]);
+            gain.gain.setValueAtTime(0.2, now + note[1]); 
+            gain.gain.exponentialRampToValueAtTime(0.00001, now + note[1] + note[2]);
+            osc.stop(now + note[1] + note[2]);
+        });
+    }
+</script>
+</body>
+</html>
